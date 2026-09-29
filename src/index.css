@@ -1,0 +1,21 @@
+:root {
+  font-family: 'DM Sans', 'Segoe UI', sans-serif;
+  color: #1f2422;
+  background: #f3f1eb;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --ink: #1f2422;
+  --muted: #757b76;
+  --line: #dfddd5;
+  --paper: #fbfaf6;
+  --accent: #426b55;
+  --accent-dark: #31523f;
+  --lime: #d8ed91;
+  --yellow: #fff4c6;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+button, input { font: inherit; }
+button { cursor: pointer; }
