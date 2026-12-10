@@ -1,5 +1,3 @@
-import { createWorker } from 'tesseract.js'
-
 export type ExtractionStage = 'loading' | 'recognizing' | 'grouping'
 
 export type ExtractedTable = {
@@ -20,6 +18,46 @@ type Line = {
 }
 
 const MIN_WORD_CONFIDENCE = 18
+
+type OcrWorker = {
+  recognize: (image: File | Blob, options?: object, output?: object) => Promise<{ data: { blocks?: OcrBlock[] } }>
+  terminate: () => Promise<void>
+}
+
+type OcrBlock = {
+  paragraphs: Array<{
+    lines: Array<{
+      words: OcrWord[]
+    }>
+  }>
+}
+
+let ocrWorker: OcrWorker | null = null
+let ocrWorkerPromise: Promise<OcrWorker> | null = null
+let extractionQueue: Promise<void> = Promise.resolve()
+
+const getOcrWorker = (onProgress: (stage: ExtractionStage, progress: number) => void) => {
+  if (!ocrWorkerPromise) {
+    ocrWorkerPromise = import('tesseract.js').then(({ createWorker }) =>
+      createWorker('eng', 1, {
+        logger: (message) => {
+          if (message.status === 'loading language' || message.status === 'initializing api') {
+            onProgress('loading', Math.round((message.progress ?? 0) * 100))
+          } else if (message.status === 'recognizing text') {
+            onProgress('recognizing', Math.round((message.progress ?? 0) * 100))
+          }
+        },
+      }),
+    ).then((worker) => {
+      ocrWorker = worker as unknown as OcrWorker
+      return ocrWorker
+    }).catch((error) => {
+      ocrWorkerPromise = null
+      throw error
+    })
+  }
+  return ocrWorkerPromise
+}
 
 const checkCancelled = (signal?: AbortSignal) => {
   if (signal?.aborted) throw new DOMException('Extraction cancelled', 'AbortError')
@@ -80,10 +118,16 @@ const groupWordsIntoLines = (words: OcrWord[]) => {
 
   for (const word of sorted) {
     const center = (word.bbox.y0 + word.bbox.y1) / 2
-    const line = lines.find((candidate) => {
+    let line: OcrWord[] | undefined
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const candidate = lines[index]
       const candidateCenter = candidate.reduce((total, item) => total + (item.bbox.y0 + item.bbox.y1) / 2, 0) / candidate.length
-      return Math.abs(candidateCenter - center) <= tolerance
-    })
+      if (Math.abs(candidateCenter - center) <= tolerance) {
+        line = candidate
+        break
+      }
+      if (candidateCenter < center - tolerance) break
+    }
     if (line) line.push(word)
     else lines.push([word])
   }
@@ -140,26 +184,58 @@ const alignCellsToColumns = (cells: OcrWord[][], anchors: number[]) => {
   })
 }
 
+const prepareOcrImage = async (file: File): Promise<File | Blob> => {
+  if (typeof createImageBitmap !== 'function') return file
+
+  try {
+    const bitmap = await createImageBitmap(file)
+    const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height))
+    if (scale === 1) {
+      bitmap.close()
+      return file
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    const context = canvas.getContext('2d', { alpha: false })
+    if (!context) {
+      bitmap.close()
+      return file
+    }
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    bitmap.close()
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((result) => result ? resolve(result) : reject(new Error('Could not optimize the image.')), 'image/jpeg', 0.92)
+    })
+    return blob
+  } catch {
+    return file
+  }
+}
+
 export async function extractTableFromImage(
   file: File,
   onProgress?: (stage: ExtractionStage, progress: number) => void,
   signal?: AbortSignal,
 ): Promise<ExtractedTable> {
   checkCancelled(signal)
-  const worker = await createWorker('eng', 1, {
-    logger: (message) => {
-      if (message.status === 'loading language' || message.status === 'initializing api') {
-        onProgress?.('loading', Math.round((message.progress ?? 0) * 100))
-      } else if (message.status === 'recognizing text') {
-        onProgress?.('recognizing', Math.round((message.progress ?? 0) * 100))
-      }
-    },
+  const previousExtraction = extractionQueue
+  let releaseExtraction = () => {}
+  extractionQueue = new Promise<void>((resolve) => {
+    releaseExtraction = resolve
   })
+  await previousExtraction
 
   try {
     checkCancelled(signal)
+    const worker = await getOcrWorker((stage, progress) => onProgress?.(stage, progress))
+    checkCancelled(signal)
     onProgress?.('recognizing', 0)
-    const result = await worker.recognize(file, {}, { blocks: true })
+    const ocrInput = await prepareOcrImage(file)
+    checkCancelled(signal)
+    const result = await worker.recognize(ocrInput, {}, { blocks: true })
     checkCancelled(signal)
     onProgress?.('grouping', 15)
 
@@ -222,6 +298,6 @@ export async function extractTableFromImage(
     onProgress?.('grouping', 100)
     return { columns: headers, rows, confidence }
   } finally {
-    await worker.terminate()
+    releaseExtraction()
   }
 }

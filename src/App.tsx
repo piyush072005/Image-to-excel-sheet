@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, ClipboardEvent, DragEvent } from 'react'
 import {
   AlertCircle, ArrowDownToLine, Check, ChevronDown, Clipboard, CloudUpload,
@@ -6,7 +6,6 @@ import {
   Maximize2, Plus, RotateCcw, RotateCw, ScanLine, Sparkles, Trash2, Undo2,
   ZoomIn, ZoomOut,
 } from 'lucide-react'
-import * as XLSX from 'xlsx'
 import { extractTableFromImage } from './lib/tableExtraction'
 import './App.css'
 
@@ -29,29 +28,22 @@ function App() {
   const [progress, setProgress] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const extractionAbort = useRef<AbortController | null>(null)
+  const objectUrl = useRef<string | null>(null)
 
   const snapshot = () => ({ columns: [...columns], rows: rows.map((row) => ({ ...row })) })
   const commit = (nextColumns: string[], nextRows: TableRow[]) => {
-    setHistory((current) => [...current, snapshot()])
+    setHistory((current) => [...current, snapshot()].slice(-50))
     setFuture([])
     setColumns(nextColumns)
     setRows(nextRows)
   }
 
-  useEffect(() => {
-    const onPaste = (event: ClipboardEvent) => {
-      const image = Array.from(event.clipboardData.items).find((item) => item.type.startsWith('image/'))
-      if (image) {
-        event.preventDefault()
-        const file = image.getAsFile()
-        if (file) processFile(file)
-      }
-    }
-    window.addEventListener('paste', onPaste as unknown as EventListener)
-    return () => window.removeEventListener('paste', onPaste as unknown as EventListener)
+  useEffect(() => () => {
+    extractionAbort.current?.abort()
+    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current)
   }, [])
 
-  async function processFile(file: File) {
+  const processFile = useCallback(async (file: File) => {
     if (!file.type.startsWith('image/') || file.size > 12 * 1024 * 1024) {
       setFileError(file.size > 12 * 1024 * 1024 ? 'That image is over 12 MB. Choose a smaller file.' : 'Please choose a PNG, JPG, WEBP, or TIFF image.')
       return
@@ -61,10 +53,9 @@ function App() {
     extractionAbort.current = controller
     setFileError('')
     setFileName(file.name)
-    setImageUrl((currentUrl) => {
-      if (currentUrl) URL.revokeObjectURL(currentUrl)
-      return URL.createObjectURL(file)
-    })
+    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current)
+    objectUrl.current = URL.createObjectURL(file)
+    setImageUrl(objectUrl.current)
     setColumns([])
     setRows([])
     setTableConfidence({})
@@ -86,7 +77,20 @@ function App() {
       setFileError(error instanceof Error ? error.message : 'Could not read this image. Try another file.')
       setStage('ready')
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const image = Array.from(event.clipboardData.items).find((item) => item.type.startsWith('image/'))
+      if (image) {
+        event.preventDefault()
+        const file = image.getAsFile()
+        if (file) processFile(file)
+      }
+    }
+    window.addEventListener('paste', onPaste as unknown as EventListener)
+    return () => window.removeEventListener('paste', onPaste as unknown as EventListener)
+  }, [processFile])
 
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -123,11 +127,12 @@ function App() {
     setColumns(next.columns)
     setRows(next.rows)
   }
-  const download = (format: 'xlsx' | 'csv') => {
+  const download = async (format: 'xlsx' | 'csv') => {
     if (!columns.length || !rows.length) {
       setFileError('Extract a table before exporting.')
       return
     }
+    const XLSX = await import('xlsx')
     const worksheet = XLSX.utils.json_to_sheet(rows, { header: columns })
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Extracted table')
@@ -196,7 +201,7 @@ function App() {
           <section className={`table-panel ${activeTab === 'table' ? 'mobile-visible' : ''}`}>
             <div className="panel-heading table-heading"><div><span className="panel-kicker">EXTRACTED TABLE</span><h2>Review & edit</h2></div>{lowConfidenceCount > 0 && <div className="confidence"><span className="confidence-dot" /> {lowConfidenceCount} {lowConfidenceCount === 1 ? 'cell' : 'cells'} need a look</div>}</div>
             <div className="table-notice"><AlertCircle size={15} /><span>{rows.length ? <>We found <strong>{rows.length} rows</strong> and <strong>{columns.length} columns</strong>. {lowConfidenceCount > 0 ? 'Yellow cells have lower confidence.' : 'Review the extracted values before exporting.'}</> : 'Your extracted rows will appear here for review.'}</span>{lowConfidenceCount > 0 && <button onClick={() => document.querySelector('.low-confidence')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Review</button>}</div>
-            <div className="spreadsheet-wrap"><table><thead><tr><th className="row-number">#</th>{columns.map((column) => <th key={column}>{column}</th>)}{columns.length > 0 && <th className="action-head" />}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={`${rowIndex}-${columns.map((column) => row[column]).join('|')}`}><td className="row-number">{String(rowIndex + 1).padStart(2, '0')}</td>{columns.map((column) => <td key={column} className={tableConfidence[`${rowIndex}-${column}`] === 'low' ? 'low-confidence' : ''}><input aria-label={`${column}, row ${rowIndex + 1}`} value={row[column] || ''} onChange={(event) => updateCell(rowIndex, column, event.target.value)} /></td>)}<td className="delete-cell"><button title="Delete row" aria-label={`Delete row ${rowIndex + 1}`} onClick={() => removeRow(rowIndex)}><Trash2 size={14} /></button></td></tr>)}</tbody></table></div>
+            <div className="spreadsheet-wrap"><table><thead><tr><th className="row-number">#</th>{columns.map((column) => <th key={column}>{column}</th>)}{columns.length > 0 && <th className="action-head" />}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}><td className="row-number">{String(rowIndex + 1).padStart(2, '0')}</td>{columns.map((column) => <td key={column} className={tableConfidence[`${rowIndex}-${column}`] === 'low' ? 'low-confidence' : ''}><input aria-label={`${column}, row ${rowIndex + 1}`} value={row[column] || ''} onChange={(event) => updateCell(rowIndex, column, event.target.value)} /></td>)}<td className="delete-cell"><button title="Delete row" aria-label={`Delete row ${rowIndex + 1}`} onClick={() => removeRow(rowIndex)}><Trash2 size={14} /></button></td></tr>)}</tbody></table></div>
             <div className="table-footer"><button className="add-button" onClick={addRow} disabled={!columns.length || isProcessing}><Plus size={15} /> Add row</button><button className="add-button" onClick={addColumn} disabled={!columns.length || isProcessing}><Plus size={15} /> Add column</button><span className="table-hint">{rows.length ? 'Tip: use Tab to move between cells' : 'Upload an image to create a table'}</span></div>
           </section>
         </div>
