@@ -4,19 +4,26 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test": "node --experimental-strip-types --test tests/table-extraction.test.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "oxlint",
-    "preview": "vite preview"
+    "lint": "oxlint src tests prepare-ocr.mjs",
+    "preview": "vite preview",
+    "prebuild": "node prepare-ocr.mjs",
+    "predev": "node prepare-ocr.mjs",
+    "e2e": "playwright test"
   },
   "dependencies": {
+    "image-size": "2.4.0",
     "lucide-react": "^1.45.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "tesseract.js": "^7.0.0",
-    "xlsx": "^0.18.5"
+    "write-excel-file": "4.1.23"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@tesseract.js-data/eng": "1.0.0",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",

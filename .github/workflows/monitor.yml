@@ -1,0 +1,24 @@
+name: Public conversion check
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+permissions:
+  contents: read
+jobs:
+  conversion:
+    if: vars.TABLECRAFT_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TABLECRAFT_URL: ${{ vars.TABLECRAFT_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+          cache: npm
+      - run: curl --fail --max-time 15 "$TABLECRAFT_URL/healthz"
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e -- tests/browser.spec.mjs

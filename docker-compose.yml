@@ -1,5 +1,6 @@
 services:
   tablecraft:
+    image: tablecraft:${RELEASE_TAG:-local}
     build:
       context: .
     ports:

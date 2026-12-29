@@ -2,43 +2,31 @@
 
 Tablecraft extracts tabular data from an image, lets you correct the result, and downloads it as an Excel workbook.
 
-Currently, two official plugins are available:
+## Convert a table
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Choose **Convert sample** for an end-to-end example or select, paste or drop one printed English table. Use PNG, JPEG or WebP up to 12 MB, 24 megapixels and 12,000 pixels per side. Crop away surrounding material. Skew, handwriting, merged cells and multiple tables can cause omissions or misplaced values.
 
-## React Compiler
+Compare against the original. Confirm headers and uncertain cells using the check marks. Edit text directly, undo errors and use **Use headers as data** if the first row is a record. Excel downloads store literal text, including identifiers and prices. Convert numeric columns in your spreadsheet before calculating. CSV and TSV consumers may infer types. Formula-like fields receive a leading apostrophe in those formats.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Local development and checks
 
-## Expanding the Oxlint configuration
+Use Node 24.16.0 and npm. Run each command from the repository root.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
-
-## Run Tablecraft
-
-```bash
-npm install
+```sh
+npm ci
 npm run dev
 ```
 
-Run `npm run lint` and `npm run build` before deploying.
+The development and build scripts stage pinned OCR assets from node_modules in public/ocr. Production needs the entire dist directory.
+
+```sh
+npm run lint
+npm test
+npm run build
+npm run e2e
+```
+
+Local Playwright uses installed Chrome. CI installs Chromium. Set TABLECRAFT_URL to an existing staging origin to test a deployed build. The benchmark generates 30 synthetic images. Each of three image styles has five baseline and five comparison cases. The clean groups require at least 95% exact cell matches and correct dimensions. Angled results are diagnostic. The comparison cases have been observed during development, so fresh pilot images are still required.
 
 ## Run with Docker
 
@@ -139,7 +127,7 @@ EOF
    The `.env` file is ignored by Git. To serve both the root domain and
    `www`, set `DOMAIN=example.com, www.example.com` and create DNS records
    for both names.
-7. Build and start the application and HTTPS proxy:
+7. Set RELEASE_TAG in .env to a unique version such as the short Git commit. Build and start the application and HTTPS proxy:
 
    ```bash
    sudo docker compose --profile public up --build -d
@@ -166,7 +154,7 @@ EOF
    print `ok`. Then open the HTTPS address in a browser and test image upload,
    OCR, table editing, and export.
 10. To deploy later changes, SSH into the VPS, enter the repository folder,
-    pull the pushed branch, and rebuild:
+    retain the previous tag, update RELEASE_TAG in .env, and build the next version:
 
     ```bash
     git pull
@@ -179,12 +167,11 @@ in named Docker volumes, so it survives container rebuilds. Caddy obtains and
 renews trusted HTTPS certificates automatically when DNS and firewall settings
 are correct; see the [Caddy reverse proxy guide](https://caddyserver.com/docs/quick-starts/reverse-proxy).
 
-## Extraction and privacy
 
-Images are validated and previewed locally. Tesseract.js performs OCR in the browser, then recognized words are grouped by their bounding boxes into lines and cells. Low-confidence cells are highlighted for review, and the edited table is exported with `xlsx` to `.xlsx`, CSV, or tab-separated clipboard text.
+## Operations and privacy
 
-The first OCR run downloads the English language model from Tesseract.js's runtime source. Image data is processed in this browser and is not sent to an application server. No API keys are required.
+Retain the last healthy local image. For rollback, restore its RELEASE_TAG in .env and run `docker compose --profile public up -d --no-build --pull never`. Check /healthz and run the browser checks against the HTTPS origin. Keep Caddy certificate volumes. Set the GitHub Actions repository variable TABLECRAFT_URL to that origin without a trailing slash to enable six-hourly health and synthetic conversion checks. Verify failure notifications reach the release owner.
 
-## Supported input and limitations
+Image recognition and workbook creation run in the tab. The app serves its own OCR worker, core and English model. Browser caches can retain those assets. Hosting infrastructure can log requests. Refresh clears the session. Downloading or copying creates a separate copy under the user's control. Report problems via repository Issues with browser version, format and reproduction steps. Use synthetic examples and omit private documents.
 
-PNG, JPEG, WEBP, and TIFF images up to 12 MB are supported. Clear, front-facing images with visible row and column spacing produce the best results. Complex merged cells, rotated documents, handwriting, and multiple unrelated tables may require manual correction. This is a browser OCR and geometry-based extractor, not a custom trained model.
+Bundled components include React (MIT), Lucide (ISC), Tesseract.js and Tesseract.js-core (Apache-2.0), the English data package @tesseract.js-data/eng (MIT package), image-size (MIT) and write-excel-file (MIT). See the locked package versions and upstream license files for full terms.
